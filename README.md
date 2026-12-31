@@ -1,4 +1,4 @@
-# SkillPilot Nexus
+#    Agentic AI Skills 
 
 **One skill installed. 193 curated skills routed by domain, ~680 searchable. About 13,200 fewer tokens on every turn.**
 
