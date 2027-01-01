@@ -38,10 +38,18 @@ const needRg = () => {
     throw new Error(`rg is on PATH but unusable (${e.code || "exit " + e.status}); not skipping`);
   }
 };
+// Existence of vendor/ is not enough. An empty or half-fetched vendor/ lets the
+// ranking test run against a partial index, and it then reports exactly the
+// misleading failure this guard exists to remove:
+//   FAIL find-skill ... "write cold email to VP engineering" -> changelog, want sales
+// So require every source's directory, and name the first one missing.
 const needVendor = () => {
   const v = join(HOME, "vendor");
   if (!existsSync(v)) return "no vendor/ — run scripts/install.sh";
   if (!statSync(v).isDirectory()) throw new Error("vendor/ exists but is not a directory; not skipping");
+  const want = JSON.parse(readFileSync(join(HOME, "sources.json"), "utf8")).skills.map((e) => e.name);
+  const missing = want.filter((n) => !existsSync(join(v, n)));
+  if (missing.length) return `vendor/ incomplete — ${missing.length}/${want.length} source(s) not fetched, first ${missing[0]} — run scripts/install.sh`;
   return null;
 };
 const has = (out, s) => { if (!out.includes(s)) throw new Error(`missing ${JSON.stringify(s)}`); };
