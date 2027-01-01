@@ -7,7 +7,7 @@
 // testing them without anyone noticing.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -21,14 +21,29 @@ const skipped = [];
 const CI = !!process.env.CI;
 // pre() returns a reason string when the prerequisite is missing, else null.
 const tIf = (name, pre, fn) => {
-  const why = pre();
+  let why;
+  // pre() throws when the prerequisite is PRESENT but unusable. That is a real
+  // failure, not a skip: only a genuinely absent tool may be skipped over.
+  try { why = pre(); } catch (e) { fails.push(name); console.log("FAIL " + name + ": " + e.message.split("\n")[0]); return; }
   if (!why) return t(name, fn);
   if (CI) { fails.push(name); console.log("FAIL " + name + ": prerequisite missing under CI: " + why); return; }
   skipped.push(name); console.log("SKIP " + name + ": " + why);
 };
-const haveRg = () => { try { run("rg", ["--version"]); return true; } catch { return false; } };
-const needRg = () => (haveRg() ? null : "no ripgrep (rg) on PATH");
-const needVendor = () => (existsSync(join(HOME, "vendor")) ? null : "no vendor/ — run scripts/install.sh");
+// ENOENT alone means "not installed". Anything else -- a nonzero exit, EACCES,
+// a corrupt binary -- is an rg that IS there and does not work, and swallowing
+// that would let the guard mask a broken tool (the one thing it must not do).
+const needRg = () => {
+  try { run("rg", ["--version"]); return null; } catch (e) {
+    if (e.code === "ENOENT") return "no ripgrep (rg) on PATH";
+    throw new Error(`rg is on PATH but unusable (${e.code || "exit " + e.status}); not skipping`);
+  }
+};
+const needVendor = () => {
+  const v = join(HOME, "vendor");
+  if (!existsSync(v)) return "no vendor/ — run scripts/install.sh";
+  if (!statSync(v).isDirectory()) throw new Error("vendor/ exists but is not a directory; not skipping");
+  return null;
+};
 const has = (out, s) => { if (!out.includes(s)) throw new Error(`missing ${JSON.stringify(s)}`); };
 
 t("logtrim gcc/ld/make", () => {
