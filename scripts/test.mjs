@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // Smoke tests for the built-in token-saving scripts, on fixtures in tests/.
 // Usage: node scripts/test.mjs   (exit 1 on any failure; needs node, git, rg, python3)
+// Two tests need more than the repo: repomap needs ripgrep, find-skill ranking needs
+// vendor/ (scripts/install.sh). Locally those are SKIPped with the reason. Under CI=1
+// they are a FAILURE, because CI installs both and a silent skip there would stop
+// testing them without anyone noticing.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -13,6 +17,18 @@ const S = (p) => join(HOME, "skills", p);
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: "utf8", cwd: HOME, stdio: "pipe", ...opts });
 const fails = [];
 const t = (name, fn) => { try { fn(); console.log("ok   " + name); } catch (e) { fails.push(name); console.log("FAIL " + name + ": " + e.message.split("\n")[0]); } };
+const skipped = [];
+const CI = !!process.env.CI;
+// pre() returns a reason string when the prerequisite is missing, else null.
+const tIf = (name, pre, fn) => {
+  const why = pre();
+  if (!why) return t(name, fn);
+  if (CI) { fails.push(name); console.log("FAIL " + name + ": prerequisite missing under CI: " + why); return; }
+  skipped.push(name); console.log("SKIP " + name + ": " + why);
+};
+const haveRg = () => { try { run("rg", ["--version"]); return true; } catch { return false; } };
+const needRg = () => (haveRg() ? null : "no ripgrep (rg) on PATH");
+const needVendor = () => (existsSync(join(HOME, "vendor")) ? null : "no vendor/ — run scripts/install.sh");
 const has = (out, s) => { if (!out.includes(s)) throw new Error(`missing ${JSON.stringify(s)}`); };
 
 t("logtrim gcc/ld/make", () => {
@@ -24,7 +40,7 @@ t("logtrim pytest traceback", () => {
   const out = run("node", [S("log-trim/logtrim.mjs"), "tests/fixtures/pytest.log", "--level", "error"]);
   has(out, "ValueError: bad key"); has(out, 'File "ebuild/config.py", line 12');
 });
-t("repomap dirs/symbols/deps", () => {
+tIf("repomap dirs/symbols/deps", needRg, () => {
   has(run("node", [S("repo-map/repomap.mjs")]), "scripts");
   has(run("node", [S("repo-map/repomap.mjs"), "--symbols", "--path", "scripts"]), "scripts/lib.mjs: description, skillDirs, routed");
   run("node", [S("repo-map/repomap.mjs"), "--deps"]);
@@ -166,7 +182,7 @@ t("regressions: install.sh rejects unknown --only names; find-skill validates --
   if (code !== 2) throw new Error(`find-skill --n abc exit ${code}, want 2`);
 });
 
-t("find-skill ranks expected skill first (needs vendor/)", () => {
+tIf("find-skill ranks expected skill first", needVendor, () => {
   const cases = { "huge build log errors": "log-trim", "write cold email to VP engineering": "sales", "kubernetes autoscaling probes": "kubernetes-patterns",
     "polish generic landing page": "impeccable", "excel spreadsheet formulas": "xlsx", "trim simulator output": "log-trim",
     "split spec into issues dependency order": "ziw-to-issues", "review pr against acceptance criteria": "ziw-code-review",
@@ -183,5 +199,6 @@ t("find-skill ranks expected skill first (needs vendor/)", () => {
   }
 });
 
-if (fails.length) { console.error(`${fails.length} failed`); process.exit(1); }
-console.log("all tests passed");
+const tail = skipped.length ? ` (${skipped.length} skipped: ${skipped.join(", ")})` : "";
+if (fails.length) { console.error(`${fails.length} failed${tail}`); process.exit(1); }
+console.log("all tests passed" + tail);
